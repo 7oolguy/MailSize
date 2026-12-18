@@ -49,7 +49,8 @@ jobs:
         run: |
           ! grep -rnE "^\s*(import|from)\s+(socket|ssl|urllib|http|requests|httpx|aiohttp|ftplib|smtplib|telnetlib|xmlrpc)\b" mailsize
       - name: Tests
-        run: python tests/test_categories.py
+        shell: bash
+        run: for t in tests/test_*.py; do python "$t" || exit 1; done
       # The same script used locally: venv, pinned deps, PyInstaller bootloader compiled with the
       # runner's MSVC for this architecture, version resource, --onedir.
       - name: Build

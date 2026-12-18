@@ -35,6 +35,13 @@ O MailSize mostra **quanto espaço os emails ocupam, por caixa, ano e pasta**, f
 
 Ao abrir, o MailSize verifica esses pontos e avisa se algo estiver faltando.
 
+**Sem Outlook clássico?** O MailSize abre uma janela de ajuda com três caminhos:
+1. **Procurar o "Outlook (classic)"** no menu Iniciar, ou desligar o botão "Novo Outlook". Muitos PCs têm os dois.
+2. **Instalar o Outlook clássico**, com links para as páginas oficiais da Microsoft. Precisa de licença com apps de desktop (E3/E5, Business Standard/Premium, Apps for business/enterprise; E1, Business Basic e F1/F3 não incluem) e de administrador do PC.
+3. **Pedir para a TI**: um botão copia um pedido pronto. A TI pode instalar o Outlook clássico, ou rodar o MailSize num PC dela com **acesso total temporário** à sua caixa (Exchange admin center › Caixas de correio › Delegação, ou `Add-MailboxPermission` / `Remove-MailboxPermission`).
+
+Quando alguém roda o MailSize numa caixa que não é a dele (caixa compartilhada, ou a TI com acesso total), a confirmação de apagar destaca essas caixas e pede para confirmar com o dono.
+
 ## Qual versão baixar: x64 ou x86
 
 O MailSize lê os emails pela mesma interface (MAPI) que o Outlook usa por dentro, e para isso **precisa ter os mesmos bits do Office**:
