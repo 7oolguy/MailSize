@@ -58,14 +58,17 @@ jobs:
           $env:PYTHON = (Get-Command python).Source
           powershell -ExecutionPolicy Bypass -File build\build_windows.ps1
           if ((Get-Content dist\ARCH).Trim() -ne "${{ matrix.arch }}") { throw "built the wrong architecture" }
-      # Smoke test: no Outlook on the runner, so the scan must fail cleanly and still write its JSON.
+      # Smoke test: the runner has no Outlook, so the scan must stop at once with the "classic Outlook"
+      # message (never hang on MAPI/COM), still writing its JSON. Proves the exe and its Python start.
       - name: Smoke test (exe starts and answers)
         shell: pwsh
         run: |
           $p = Start-Process dist\MailSize\MailSize.exe -ArgumentList "--cli", "$PWD\smoke.json" -PassThru
-          if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "MailSize.exe did not finish in 2 minutes" }
+          if (-not $p.WaitForExit(60000)) { $p.Kill(); throw "MailSize.exe did not finish in 1 minute" }
           if (-not (Test-Path smoke.json)) { throw "MailSize.exe did not write smoke.json" }
-          Get-Content smoke.json
+          $j = Get-Content smoke.json -Raw -Encoding utf8
+          $j
+          if ($j -notmatch "Outlook cl") { throw "expected the classic Outlook message in smoke.json" }
           $v = (Get-Item dist\MailSize\MailSize.exe).VersionInfo
           if ($v.ProductVersion -ne "${{ needs.version.outputs.version }}") { throw "version resource is $($v.ProductVersion)" }
       - name: Antivirus scan (Defender, when the runner has it)
