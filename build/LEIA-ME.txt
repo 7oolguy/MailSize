@@ -1,0 +1,20 @@
+MailSize — tamanho, backup e limpeza de emails do Outlook clássico
+====================================================================
+
+1. Mantenha esta pasta inteira junta: o MailSize.exe precisa da pasta _internal ao lado.
+   Coloque-a num disco local (ex.: C:\Ferramentas\MailSize), fora do OneDrive.
+
+2. Precisa do Outlook clássico para Windows (Microsoft 365 Apps / Office 2016+),
+   com a sua conta já configurada. O "novo Outlook" não serve.
+
+3. Os bits desta versão precisam ser iguais aos do Office:
+   Outlook › Arquivo › Conta do Office › Sobre o Outlook mostra "64 bits" ou "32 bits".
+   Este zip: veja o final do nome (windows-x64 = 64 bits, windows-x86 = 32 bits).
+
+4. Abra MailSize.exe › Analisar Outlook. Nada é apagado sem você marcar as pastas,
+   confirmar e digitar APAGAR. E com "backup", só depois do .msg salvo e verificado.
+
+Privacidade: o MailSize não tem código de rede nem telemetria. Só o Outlook conversa
+com o seu servidor Exchange. O backup fica só na pasta que você escolher.
+
+Código, documentação e versões: https://github.com/7oolguy/MailSize

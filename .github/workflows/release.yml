@@ -1,0 +1,128 @@
+name: Release
+
+# Every push to main (only possible through a develop -> main PR) builds MailSize on GitHub's
+# Windows runners, for 64-bit and 32-bit Office, and publishes both zips as release v<version>.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      exists: ${{ steps.v.outputs.exists }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        run: |
+          V=$(python3 -c "import re; print(re.search(r'__version__ = \"(.+?)\"', open('mailsize/__init__.py').read())[1])")
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          git ls-remote --exit-code --tags origin "refs/tags/v$V" >/dev/null && E=true || E=false
+          echo "exists=$E" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, x86]
+    runs-on: windows-latest
+    env:
+      ZIP: MailSize-${{ needs.version.outputs.version }}-windows-${{ matrix.arch }}.zip
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          architecture: ${{ matrix.arch }}
+      - name: No network code
+        shell: bash
+        run: |
+          ! grep -rnE "^\s*(import|from)\s+(socket|ssl|urllib|http|requests|httpx|aiohttp|ftplib|smtplib|telnetlib|xmlrpc)\b" mailsize
+      - name: Tests
+        run: python tests/test_categories.py
+      # The same script used locally: venv, pinned deps, PyInstaller bootloader compiled with the
+      # runner's MSVC for this architecture, version resource, --onedir.
+      - name: Build
+        shell: pwsh
+        run: |
+          $env:PYTHON = (Get-Command python).Source
+          powershell -ExecutionPolicy Bypass -File build\build_windows.ps1
+          if ((Get-Content dist\ARCH).Trim() -ne "${{ matrix.arch }}") { throw "built the wrong architecture" }
+      # Smoke test: no Outlook on the runner, so the scan must fail cleanly and still write its JSON.
+      - name: Smoke test (exe starts and answers)
+        shell: pwsh
+        run: |
+          $p = Start-Process dist\MailSize\MailSize.exe -ArgumentList "--cli", "$PWD\smoke.json" -PassThru
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "MailSize.exe did not finish in 2 minutes" }
+          if (-not (Test-Path smoke.json)) { throw "MailSize.exe did not write smoke.json" }
+          Get-Content smoke.json
+          $v = (Get-Item dist\MailSize\MailSize.exe).VersionInfo
+          if ($v.ProductVersion -ne "${{ needs.version.outputs.version }}") { throw "version resource is $($v.ProductVersion)" }
+      - name: Antivirus scan (Defender, when the runner has it)
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $mp = "C:\Program Files\Windows Defender\MpCmdRun.exe"
+          if (Test-Path $mp) {
+            & $mp -Scan -ScanType 3 -File "$PWD\dist\MailSize" -DisableRemediation
+            "Defender exit code: $LASTEXITCODE (0 = no threats)" | Tee-Object -Append $env:GITHUB_STEP_SUMMARY
+          } else { "Defender not available on this runner" | Tee-Object -Append $env:GITHUB_STEP_SUMMARY }
+      - name: Package
+        shell: pwsh
+        run: |
+          Copy-Item build\LEIA-ME.txt dist\MailSize\
+          Compress-Archive -Path dist\MailSize -DestinationPath $env:ZIP
+          $h = (Get-FileHash $env:ZIP -Algorithm SHA256).Hash.ToLower()
+          "$h  $env:ZIP" | Set-Content "$env:ZIP.sha256" -Encoding ascii
+          Get-Content "$env:ZIP.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-${{ matrix.arch }}
+          path: MailSize-*.zip*
+          if-no-files-found: error
+
+  release:
+    needs: [version, build]
+    if: ${{ needs.version.outputs.exists == 'false' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      V: ${{ needs.version.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - name: Publish
+        run: |
+          for a in x64 x86; do test -f "MailSize-$V-windows-$a.zip" || { echo "::error::$a build missing"; exit 1; }; done
+          {
+            echo "**MailSize $V** para Windows com **Outlook clássico** (Microsoft 365 Apps / Office 2016+)."
+            echo
+            echo "Escolha pelos bits do Office (Outlook › Arquivo › Conta do Office › Sobre o Outlook):"
+            echo "- **64 bits** → \`MailSize-$V-windows-x64.zip\`"
+            echo "- **32 bits** → \`MailSize-$V-windows-x86.zip\`"
+            echo
+            echo "Extraia a pasta inteira (o \`MailSize.exe\` precisa da \`_internal\` ao lado) para um disco local e abra \`MailSize.exe\`."
+            echo "Não é assinado: se o SmartScreen avisar, Mais informações › Executar assim mesmo."
+            echo
+            echo "Compilado pelo GitHub Actions a partir do código desta versão. Sem código de rede e sem telemetria (veja PRIVACY.md)."
+            echo
+            echo "SHA-256:"
+            echo '```'
+            cat ./*.sha256
+            echo '```'
+          } > notes.md
+          gh release create "v$V" ./MailSize-*.zip ./MailSize-*.zip.sha256 -R "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "MailSize $V" --notes-file notes.md --generate-notes

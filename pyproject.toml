@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mailsize"
+dynamic = ["version"]
+description = "Size, back up and clean classic Outlook mailboxes by year (Windows)"
+license = "MIT"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["pywin32>=306; sys_platform == 'win32'"]
+
+[tool.setuptools]
+packages = ["mailsize"]
+
+[project.optional-dependencies]
+build = ["pyinstaller==6.22.3"]
+
+[tool.setuptools.dynamic]
+version = {attr = "mailsize.__version__"}
+
+[project.gui-scripts]
+mailsize = "mailsize.__main__:main"
