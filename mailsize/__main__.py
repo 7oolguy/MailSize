@@ -178,8 +178,19 @@ class App(tk.Tk):
         env = check()
         if env.problems:
             self.err.config(text="  ".join(env.problems))
-            if not self.auto:
+            if self.auto:
+                return
+            if env.needs_guidance:
+                self.show_guide(env)
+            else:
                 messagebox.showwarning("MailSize", "\n\n".join(env.problems))
+
+    def show_guide(self, env=None):
+        """Step-by-step window for a PC without a usable classic Outlook (find it, install it, or ask IT)."""
+        from mailsize.environment import check
+        from mailsize.guide import GuideDialog
+
+        self.wait_window(GuideDialog(self, env or check()))
 
     # ------------------------------------------------------------- workers
 
@@ -225,7 +236,12 @@ class App(tk.Tk):
                     self.phase.config(text="Erro")
                     self.err.config(text=str(msg[1]))
                     self.refresh_buttons()
-                    messagebox.showerror("MailSize", f"Erro do Outlook:\n{msg[1]}")
+                    from mailsize.environment import check
+                    env = check()
+                    if env.needs_guidance and not self.auto:
+                        self.show_guide(env)
+                    else:
+                        messagebox.showerror("MailSize", f"Erro do Outlook:\n{msg[1]}")
         except queue.Empty:
             pass
         if m := latest.get("scan_progress"):
@@ -463,6 +479,12 @@ class App(tk.Tk):
                 untouched = sorted(all_mbx - set(per))
                 rows += [f"   {m}: não será tocada" for m in untouched]
                 lines.append("Por caixa de correio:\n" + "\n".join(rows))
+            # Someone else's or a shared mailbox (e.g. IT running MailSize with Full Access): make it unmissable.
+            others = [m for m in per if self.me and backup.owner_address(m).lower() != self.me.lower()]
+            if others:
+                lines.append(f"⚠ ATENÇÃO: {'esta caixa não é' if len(others) == 1 else 'estas caixas não são'} "
+                             f"a sua ({self.me}):\n" + "\n".join(f"   {m}" for m in others)
+                             + "\nConfirme com o dono da caixa antes de apagar.")
             kinds = {self.res.kinds.get(k, "") for (y, k), a in self.actions.items() if a != SKIP}
             if any(c.startswith(("IPF.Appointment", "IPF.Contact", "IPF.Task")) for c in kinds):
                 lines.append("⚠ Há pastas de Calendário, Contatos ou Tarefas marcadas. Apagar itens do "
@@ -586,8 +608,9 @@ def mailbox_of(key) -> str:
 
 
 def mailbox_owner(res: ScanResult) -> str:
-    """Primary mailbox SMTP, from the first store name that carries one."""
-    return next((a for src in res.sources if (a := backup.owner_address(src))), "")
+    """The signed-in person's SMTP: the profile's default store, else the first store name that carries one."""
+    return backup.owner_address(res.primary) or next(
+        (a for src in res.sources if (a := backup.owner_address(src))), "")
 
 
 def backup_domain(addr: str) -> str:

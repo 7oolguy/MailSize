@@ -52,6 +52,7 @@ class ScanResult:
     # entry id -> (subject, has attachments), read in bulk with the scan. The backup checks each written
     # .msg against these instead of asking the server again per email (each extra round trip costs ~0.2 s).
     checks: dict[bytes, tuple[str, bool]] = field(default_factory=dict)
+    primary: str = ""   # display name of the profile's default store: the signed-in person's own mailbox
     deletable: bool = False
     cancelled: bool = False
 
@@ -150,9 +151,12 @@ def _mapi_folders(result: ScanResult) -> list[tuple[str, FolderReader | Exceptio
         return read
 
     folders = []
+    PR_DEFAULT_STORE = 0x3400000B
     stores = mapi.HrQueryAllRows(session.GetMsgStoresTable(0),
-                                 (T.PR_ENTRYID, T.PR_DISPLAY_NAME_W), None, None, 0)
-    for (_, seid), (_, sname) in stores:
+                                 (T.PR_ENTRYID, T.PR_DISPLAY_NAME_W, PR_DEFAULT_STORE), None, None, 0)
+    for (_, seid), (_, sname), default in stores:
+        if val(default):
+            result.primary = sname
         try:
             store, source = open_store(session, seid)
         except Exception as e:
