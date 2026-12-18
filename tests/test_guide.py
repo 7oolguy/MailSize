@@ -10,7 +10,8 @@ def test_request():
     assert t.count("pat@contoso.com") == 4, t.count("pat@contoso.com")   # intro, EAC path, add, remove
     assert "Add-MailboxPermission -Identity pat@contoso.com" in t and "Remove-MailboxPermission" in t
     assert "<meu email>" in it_request_text("")
-    assert URL_CLASSIC_OUTLOOK.startswith("https://support.microsoft.com/") and URL_INSTALL_M365.startswith("https://go.microsoft.com/")
+    # Both buttons must open official Microsoft Support articles, never anything else.
+    assert all(u.startswith("https://support.microsoft.com/") for u in (URL_CLASSIC_OUTLOOK, URL_INSTALL_M365))
 
 
 if __name__ == "__main__":
