@@ -1,5 +1,6 @@
 """MailSize GUI: scan Outlook, show count/size per year, back up selected years
 to .msg files and optionally delete them from the mailbox after each backup is verified.
+"Restaurar…" puts deleted emails back from such a backup (restore.py).
 
 Tkinter (stdlib) keeps the .exe small. Scan and backup run on worker threads
 and report through a queue that the Tk loop drains every 100 ms (Tk is not thread-safe).
@@ -13,7 +14,7 @@ import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
-from mailsize import backup
+from mailsize import backup, restore
 from mailsize.scanner import ScanResult, scan
 
 BACKUP, PURGE, SKIP = backup.BACKUP, backup.PURGE, "skip"
@@ -73,6 +74,9 @@ class App(tk.Tk):
         self.del_btn.pack(side="left", padx=(8, 0))
         self.stop_btn = ttk.Button(top, text="Parar", command=self.stop, state="disabled")
         self.stop_btn.pack(side="right")
+        # Works without a scan: it only needs a backup folder and the Outlook profile.
+        self.res_btn = ttk.Button(top, text="Restaurar…", command=self.start_restore)
+        self.res_btn.pack(side="right", padx=(0, 8))
 
         style = ttk.Style(self)
         style.configure("Treeview", rowheight=26, font=("Segoe UI", 10))
@@ -225,12 +229,14 @@ class App(tk.Tk):
         try:
             while True:
                 msg = self.q.get_nowait()
-                if msg[0] in ("scan_progress", "backup_progress"):
+                if msg[0] in ("scan_progress", "backup_progress", "restore_progress"):
                     latest[msg[0]] = msg  # only the newest progress update matters
                 elif msg[0] == "scanned":
                     self.show(msg[1])
                 elif msg[0] == "backed_up":
                     self.after_backup(msg[1], msg[2])
+                elif msg[0] == "restored":
+                    self.after_restore(msg[1])
                 elif msg[0] == "error":
                     self.running = False
                     self.phase.config(text="Erro")
@@ -251,6 +257,8 @@ class App(tk.Tk):
             self.counts.config(text=f"{num(d)} / {num(t)} emails listados")
         if m := latest.get("backup_progress"):
             self.show_stats(m[1])
+        if m := latest.get("restore_progress"):
+            self.show_restore_stats(m[1])
         self.after(100, self.poll)
 
     # ------------------------------------------------------------ results
@@ -402,6 +410,7 @@ class App(tk.Tk):
         res = self.res
         self.scan_btn.config(state="disabled" if self.running else "normal")
         self.stop_btn.config(state="normal" if self.running else "disabled")
+        self.res_btn.config(state="disabled" if self.running else "normal")
         # Backup needs the server (MAPI) scan and a complete one: a partial scan would back up partially.
         usable = bool(res and res.deletable and not res.cancelled and not self.running)
         tot = self.selection_totals() if res else {BACKUP: (0, 0), PURGE: (0, 0)}
@@ -577,6 +586,80 @@ class App(tk.Tk):
         if delete_after and (st.deleted or st.purged):
             self.start(self.run_scan, "Analisando de novo")  # totals and entry IDs are stale now
 
+    # ------------------------------------------------------------ restore
+
+    def start_restore(self):
+        from mailsize.restore_dialog import RestoreDialog
+
+        d = filedialog.askdirectory(title="Escolha a pasta do backup (a que tem index.html, ou a pasta acima dela)",
+                                    initialdir=self.dest_var.get() or None, mustexist=True, parent=self)
+        if not d:
+            return
+        roots = restore.find_roots(os.path.normpath(d))
+        if not roots:
+            messagebox.showerror("MailSize", "Esta pasta não tem um backup do MailSize.\n\n"
+                                 "Escolha a pasta da caixa (a que tem index.html e as pastas dos anos) ou a pasta acima dela.")
+            return
+        dlg = RestoreDialog(self, roots, num, human)
+        self.wait_window(dlg)
+        if not dlg.result:
+            return
+        selection, separate = dlg.result
+        n = sum(v[0] for k, v in dlg.items.items() if k[2] in selection.get(k[0], ()))
+        b = sum(v[1] for k, v in dlg.items.items() if k[2] in selection.get(k[0], ()))
+        where = (f"na pasta \"{restore.SEPARATE_FOLDER}\" de cada caixa" if separate
+                 else "nas pastas de onde saíram (recriadas se não existirem mais)")
+        if not messagebox.askyesno("Restaurar emails?",
+                                   f"Restaurar {num(n)} emails ({human(b)}) {where}?\n\n"
+                                   "• Eles voltam a ocupar espaço na caixa de correio.\n"
+                                   "• Os arquivos do backup não são alterados.\n"
+                                   "• Rodar de novo não duplica: o índice marca o que já foi restaurado."):
+            return
+        try:
+            workers = max(1, min(int(self.workers_var.get()), 12))
+        except (tk.TclError, ValueError):
+            workers = restore.WORKERS
+        self.last_dest = os.path.dirname(roots[0])
+        for btn in (self.open_index_btn, self.open_dir_btn, self.open_log_btn):
+            btn.config(state="disabled")
+
+        def work():
+            try:
+                st = restore.run(selection, lambda s: self.q.put(("restore_progress", s)), self.cancel,
+                                 workers, separate)
+                self.q.put(("restored", st))
+            except Exception as e:
+                self.q.put(("error", e))
+
+        self.start(work, "Restaurando")
+
+    def show_restore_stats(self, st: restore.Stats):
+        self.phase.config(text=st.phase)
+        self.where.config(text=st.folder)
+        self.bar.config(maximum=max(st.bytes_total, 1), value=st.bytes_done)
+        rate = st.bytes_done / st.elapsed if st.elapsed > 0 else 0
+        self.counts.config(text=f"{num(st.done)} / {num(st.total)} emails  ·  {human(st.bytes_done)} / "
+                                f"{human(st.bytes_total)}  ·  {human(rate)}/s")
+        eta = st.eta
+        self.times.config(text=f"Decorrido {hms(st.elapsed)}  ·  "
+                               + (f"faltam cerca de {hms(eta)}" if eta is not None else "calculando o tempo restante…"))
+        self.outcome.config(text=f"Restaurados {num(st.restored)}  ·  Erros {num(st.errors)}")
+        self.err.config(text=f"Último erro: {st.last_error}" if st.last_error else "")
+
+    def after_restore(self, st: restore.Stats):
+        self.running = False
+        self.show_restore_stats(st)
+        self.times.config(text=f"Levou {hms(st.elapsed)}")
+        self.open_dir_btn.config(state="normal")
+        if st.log_path:
+            self.last = st   # the log button reads .log_path
+            self.open_log_btn.config(state="normal")
+        self.refresh_buttons()
+        head = f"Interrompido: {st.stopped}." if st.stopped else "Concluído."
+        (messagebox.showwarning if st.errors or st.stopped else messagebox.showinfo)(
+            "MailSize", f"{head}\n\nRestaurados {num(st.restored)} emails."
+            + (f"\n{num(st.errors)} erro(s): veja no log quais emails e por quê." if st.errors else ""))
+
 
 SETTINGS = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"), "MailSize", "settings.json")
 
@@ -665,6 +748,30 @@ def cli_backup(dest: str, years: str, out_path: str) -> int:
     return 1 if "error" in data else 0
 
 
+def cli_restore(path: str, folders: str, out_path: str) -> int:
+    """`MailSize.exe --restore BACKUP "Pasta|Pasta/Sub" out.json` ("*" = every folder): headless restore.
+
+    MAILSIZE_RESTORE_SEPARATE=1 restores under SEPARATE_FOLDER; MAILSIZE_RESTORE_LIMIT=n stops after n (tests).
+    """
+    import json
+
+    try:
+        roots = restore.find_roots(os.path.normpath(path))
+        if not roots:
+            raise RuntimeError(f"nenhum backup do MailSize em {path}")
+        wanted = None if folders == "*" else set(folders.split("|"))
+        sel = {r: {k[2] for k in restore.summary([r]) if wanted is None or k[2] in wanted} for r in roots}
+        st = restore.run(sel, lambda s: None, threading.Event(),
+                         separate=os.environ.get("MAILSIZE_RESTORE_SEPARATE") == "1",
+                         limit=int(os.environ.get("MAILSIZE_RESTORE_LIMIT") or 0))
+        data = {k: v for k, v in vars(st).items() if k != "started"} | {"seconds": round(st.elapsed, 1)}
+    except Exception as e:
+        data = {"error": repr(e)}
+    with open(out_path, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=1)
+    return 1 if "error" in data else 0
+
+
 def main() -> int:
     import sys
 
@@ -673,6 +780,8 @@ def main() -> int:
         return cli_scan(a[1])
     if len(a) == 4 and a[0] == "--backup":
         return cli_backup(a[1], a[2], a[3])
+    if len(a) == 4 and a[0] == "--restore":
+        return cli_restore(a[1], a[2], a[3])
     if len(a) == 4 and a[0] == "--auto-backup":  # same as --backup, but in the visible window
         app = App(auto=(a[1], [int(y) for y in a[2].split(",")], a[3]))
         if os.environ.get("MAILSIZE_WORKERS"):     # remote speed tests
