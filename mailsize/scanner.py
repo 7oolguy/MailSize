@@ -270,6 +270,9 @@ def scan(progress: Progress, cancel: threading.Event) -> ScanResult:
         from mailsize.environment import check
 
         env = check()
+        if not env.classic_outlook:
+            # Without classic Outlook, MAPI/COM can block on a hidden "no mail client" dialog: stop clearly instead.
+            raise RuntimeError(env.problems[0])
         try:
             if env.bitness_mismatch:
                 # MAPI would load Office DLLs of the other bitness and fail; say why instead of a raw COM error.
