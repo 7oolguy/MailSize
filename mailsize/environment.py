@@ -18,9 +18,16 @@ APP_BITS = struct.calcsize("P") * 8
 @dataclass
 class Environment:
     classic_outlook: bool = False
+    new_outlook: bool = False           # the new Outlook (olk.exe) app package is installed for this user
+    new_outlook_default: bool = False   # classic Outlook's "New Outlook" toggle is on
     office_bits: int | None = None      # 32 / 64, None when unknown
     has_profile: bool = False
     problems: list[str] = field(default_factory=list)   # pt-BR, shown in the window
+
+    @property
+    def needs_guidance(self) -> bool:
+        """No usable classic Outlook here: show the step-by-step window, not just a warning."""
+        return not self.classic_outlook or not self.has_profile
 
     @property
     def bitness_mismatch(self) -> bool:
@@ -47,6 +54,19 @@ def _has_subkeys(root, path: str) -> bool:
         return False
 
 
+def _new_outlook_installed(winreg) -> bool:
+    """The new Outlook is a Store/AppX package: its registration sits under the user's AppModel repository."""
+    path = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages"
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path) as k:
+            for i in range(winreg.QueryInfoKey(k)[0]):
+                if winreg.EnumKey(k, i).startswith("Microsoft.OutlookForWindows_"):
+                    return True
+    except OSError:
+        pass
+    return False
+
+
 def check() -> Environment:
     """Inspect the registry. Safe to call on any Windows machine; never raises."""
     env = Environment()
@@ -70,13 +90,16 @@ def check() -> Environment:
         env.office_bits = 64 if str(bitness).lower() in ("x64", "64") else 32
 
     env.has_profile = _has_subkeys(HKCU, r"Software\Microsoft\Office\16.0\Outlook\Profiles")
+    env.new_outlook = _new_outlook_installed(winreg)
+    env.new_outlook_default = _read(HKCU, r"Software\Microsoft\Office\16.0\Outlook\Preferences", "UseNewOutlook") == 1
 
     if not env.classic_outlook:
         env.problems.append(
             "O Outlook clássico não está instalado. O MailSize precisa do Outlook para Windows "
             "(Microsoft 365 Apps / Office 2016 ou mais novo). O \"novo Outlook\" não serve: ele não tem MAPI.")
     elif not env.has_profile:
-        env.problems.append("O Outlook ainda não tem um perfil configurado: abra o Outlook uma vez e entre na sua conta.")
+        env.problems.append("O Outlook ainda não tem um perfil configurado: abra o Outlook uma vez e entre na sua conta."
+                            + (" Use o \"Outlook (classic)\" do menu Iniciar, não o novo Outlook." if env.new_outlook else ""))
     if env.bitness_mismatch:
         want = "x86 (32 bits)" if env.office_bits == 32 else "x64 (64 bits)"
         env.problems.append(

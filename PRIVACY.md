@@ -14,6 +14,7 @@
 ## O que o MailSize **não** faz
 
 - **Rede.** Não abre conexões de rede e não usa nenhuma biblioteca de rede. A comunicação com o Exchange é feita pelo Outlook, com a sua conta e as mesmas permissões que você já tem no Outlook.
+  Exceção visível: na janela de ajuda "Outlook clássico não encontrado", dois botões abrem páginas oficiais da Microsoft (instalar o Outlook clássico / o Microsoft 365) **no seu navegador e só quando você clica**. Quem acessa o site é o navegador; o MailSize só passa o endereço para o Windows.
 - **Credenciais.** Não pede, não guarda e não lê senhas: usa o perfil do Outlook já aberto no Windows.
 - **Outros programas.** Não instala serviços, não cria tarefas agendadas, não roda em segundo plano depois de fechado e não muda o registro (só lê, para saber se o Outlook clássico está instalado).
 - **Conteúdo remoto.** O índice (`index.html`) e as visualizações dos emails não carregam nada da internet. A visualização bloqueia scripts e conteúdo remoto com Content-Security-Policy e iframe em sandbox, então pixels de rastreamento em emails antigos não são acionados.

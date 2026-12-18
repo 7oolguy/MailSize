@@ -40,4 +40,5 @@ jobs:
           python -m compileall -q mailsize
           python -c "import mailsize.__main__, mailsize.backup, mailsize.index, mailsize.view, mailsize.environment; print('imports ok')"
       - name: Tests
-        run: python tests/test_categories.py
+        shell: bash
+        run: for t in tests/test_*.py; do python "$t" || exit 1; done
