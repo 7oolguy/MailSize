@@ -18,11 +18,12 @@ O MailSize mostra **quanto espaço os emails ocupam, por caixa, ano e pasta**, f
 4. [Usar](#usar)
 5. [O backup](#o-backup)
 6. [O que acontece ao apagar](#o-que-acontece-ao-apagar)
-7. [Privacidade e segurança](#privacidade-e-segurança)
-8. [Antivírus](#antivírus)
-9. [Limites conhecidos](#limites-conhecidos)
-10. [Compilar e publicar](#compilar-e-publicar)
-11. [Como funciona por dentro](#como-funciona-por-dentro)
+7. [Restaurar emails do backup](#restaurar-emails-do-backup)
+8. [Privacidade e segurança](#privacidade-e-segurança)
+9. [Antivírus](#antivírus)
+10. [Limites conhecidos](#limites-conhecidos)
+11. [Compilar e publicar](#compilar-e-publicar)
+12. [Como funciona por dentro](#como-funciona-por-dentro)
 
 ## Requisitos
 
@@ -127,7 +128,24 @@ Com a versão errada, o MailSize abre e mostra os totais da cópia local, mas **
 - A exclusão é feita **pasta por pasta**, logo depois do backup daquela pasta. Se você parar ou o PC desligar no meio, todo email já apagado tem o backup verificado no disco.
 - A exclusão é **definitiva para o Outlook**: o email não passa pela lixeira. O Exchange o mantém em **Itens Recuperáveis** pelo prazo de retenção da organização (14 dias por padrão; políticas de retenção ou retenção legal podem segurar por mais tempo) e depois o elimina. O espaço da caixa é liberado nesse processo.
 - **Só apagar** (✖) não tem backup: o email não pode ser restaurado pelo MailSize.
+- Com backup, o email pode voltar para a caixa: veja [Restaurar emails do backup](#restaurar-emails-do-backup).
 - Apagar itens do **Calendário** tira os compromissos da agenda, inclusive séries recorrentes criadas naquele ano; a confirmação avisa quando há pastas assim marcadas.
+
+## Restaurar emails do backup
+
+O botão **Restaurar…** devolve à caixa de correio emails que o MailSize apagou depois do backup. Não precisa analisar o Outlook antes.
+
+1. Clique em **Restaurar…** e escolha a pasta do backup: a da caixa (a que tem `index.html` e as pastas dos anos) ou a pasta acima dela.
+2. A janela lista, por caixa, as pastas com emails apagados que ainda não voltaram. Clique nas pastas que devem voltar (clicar na caixa marca todas).
+3. Confirme. Cada email volta para **a pasta de onde saiu**, que é recriada se não existir mais. Para revisar antes, marque **Colocar tudo numa pasta separada** e eles vão para `Restaurados pelo MailSize`, com as mesmas subpastas.
+
+- O email volta como era: datas de recebimento e envio, remetente, destinatários, anexos e lido/não lido. Não vira rascunho.
+- O Outlook precisa ter a caixa de destino no perfil (a mesma caixa de onde o email saiu).
+- Os arquivos do backup não mudam. O índice marca cada email restaurado, então rodar de novo **não duplica**.
+- Os emails restaurados voltam a ocupar espaço na caixa.
+- Um log `MailSize-restauracao-<data>.csv` fica na pasta do backup, com cada email restaurado ou com erro.
+
+Sem a janela: `MailSize.exe --restore <pasta do backup> "Caixa de Entrada|Pasta/Subpasta" resultado.json` (`*` restaura todas as pastas).
 
 ## Privacidade e segurança
 
@@ -201,6 +219,8 @@ Com Python 64 bits sai a build x64; com Python 32 bits, a x86 (`$env:PYTHON` apo
 | `mailsize/__main__.py` | Janela (Tkinter): tabela Caixa › Ano › Pasta, ações, confirmações, progresso |
 | `mailsize/scanner.py` | Lê todas as caixas e pastas do perfil via MAPI com `MDB_ONLINE` (direto do servidor, não da cópia em cache); fallback para Outlook COM |
 | `mailsize/backup.py` | Cópias em paralelo (uma sessão MAPI por cópia), grava `.msg` com `OpenIMsgOnIStg` + `CopyTo`, verifica, apaga com `DELETE_HARD_DELETE` |
+| `mailsize/restore.py` | Restauração: cria cada email de volta na pasta de origem com `CreateMessage` + `CopyTo` a partir do `.msg` |
+| `mailsize/restore_dialog.py` | Janela de escolha das pastas a restaurar |
 | `mailsize/categories.py` | Regras de categoria (sem IA) |
 | `mailsize/view.py` | Visualização HTML de cada email (CSP, imagens inline embutidas) |
 | `mailsize/index.py` | `index.html` de pesquisa e seus dados |
