@@ -62,8 +62,11 @@ class App(tk.Tk):
         super().__init__()
         self.auto = auto
         self.title("MailSize: liberar espaço da caixa de email")
-        self.geometry("900x720")   # fits 1366x768 laptops; the folder list takes what is left
-        self.minsize(680, 560)
+        # Never taller than the screen minus the taskbar: 1366x768, or 1080p at 150% scaling, leaves ~670 px.
+        # The folder list takes whatever height is left.
+        h = min(720, self.winfo_screenheight() - 90)
+        self.geometry(f"900x{h}+{max(0, (self.winfo_screenwidth() - 900) // 2)}+10")
+        self.minsize(680, min(560, h))
         self.q: queue.Queue = queue.Queue()
         self.cancel = threading.Event()
         self.running = False  # not thread.is_alive(): the worker is still alive when its result arrives
