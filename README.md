@@ -68,26 +68,27 @@ Com a versão errada, o MailSize abre e mostra os totais da cópia local, mas **
 
 ## Usar
 
-1. **Analisar Outlook.** O MailSize lê do **servidor** todas as caixas do seu perfil (a sua, compartilhadas, Arquivo Online) e monta a tabela **Caixa › Ano › Pasta**, com número de emails, tamanho e %. Leva poucos segundos.
-2. **Escolha o que fazer.** Clique numa caixa, num ano ou numa pasta para trocar a ação. O clique direito escolhe a ação direto.
+A aba **Liberar espaço** é um caminho de cima para baixo, em 4 passos. O botão do fim só libera quando os passos anteriores estão prontos, e a linha acima dele diz o que falta.
 
-   | Ação | O que faz |
-   |---|---|
-   | ☑ **backup** | Salva cada email em `.msg`. Em "Backup e apagar", apaga da caixa depois que o arquivo foi verificado. |
-   | ✖ **só apagar** | Apaga **sem salvar**, para spam, temporários e lixo. Só roda em "Backup e apagar". |
-   | ☐ **ignorar** | Não toca. É o padrão. |
+1. **Analise o Outlook.** O MailSize lê do **servidor** todas as caixas do seu perfil (a sua, compartilhadas, Arquivo Online) e monta a tabela **Caixa › Ano › Pasta**, com número de emails, tamanho e %. Leva poucos segundos.
+2. **Marque o que vai para o backup.** Um clique numa caixa, num ano ou numa pasta marca ☑ ou desmarca ☐; numa caixa ou num ano vale para todas as pastas dentro dele, e um nível com ações diferentes aparece como `◐ misto`.
+   - **✖ Apagar sem backup** (spam, temporários, lixo) só existe no **clique direito**, pede confirmação e deixa a linha em vermelho. O clique normal nunca chega nele.
+   - Pastas do sistema e os **Itens Recuperáveis** do servidor aparecem com o tamanho, mas ficam **travadas (só leitura)**.
+3. **Onde salvar o backup.** O padrão é a pasta `Backup de emails (MailSize)` no **OneDrive da organização**, criada no primeiro uso. Lá o backup fica na nuvem e o **IATec**, que administra o OneDrive/SharePoint, consegue resgatá-lo.
+   - Uma pasta sincronizada de uma biblioteca do SharePoint também conta.
+   - Fora do OneDrive/SharePoint (disco local, pendrive), a janela avisa em laranja, e "Fazer backup e apagar" pede uma confirmação a mais: se o disco se perder, os emails apagados se perdem.
+4. **O que fazer com os emails marcados:**
+   - **Fazer backup e apagar da caixa** (padrão): libera espaço. Cada email só é apagado depois que o `.msg` dele foi gravado e conferido. A confirmação mostra quantos emails e quanto espaço, separado por caixa, e pede que você digite `APAGAR`.
+   - **Só fazer backup**: nada sai da caixa e nenhum espaço é liberado. Pastas ✖ ficam como estão.
 
-   Clicar numa caixa ou num ano aplica a ação a todas as pastas dentro dele; um nível com ações diferentes aparece como `◐ misto`. Pastas do sistema e os **Itens Recuperáveis** do servidor aparecem com o tamanho, mas ficam **travadas (só leitura)**.
-3. **Salvar backup em:** escolha a pasta, que pode ser outro HD, um pendrive ou uma pasta de rede. O espaço livre aparece ao lado.
-4. **Backup…** só salva. **Backup e apagar…** salva e depois apaga.
-   - A confirmação mostra quantos emails e quanto espaço, separado por caixa, e pede que você digite `APAGAR`.
-   - O que for apagar **sem** backup aparece numa linha própria.
-5. **Acompanhe:** fase, pasta atual, emails e MB, velocidade, tempo restante, erros. **Parar** interrompe depois do email atual, e o que já foi salvo e verificado continua valendo.
-6. No fim, use **Abrir índice**, **Abrir pasta do backup** ou **Abrir log (CSV)**.
+   O botão diz exatamente o que vai acontecer, por exemplo "Fazer backup e apagar 1.890 emails (476,85 MB)".
 
-**Cópias em paralelo:** o padrão é 8. Um backup roda a cerca de 5 MB/s (uns 20 GB por hora). Esse limite é do Exchange Online, por caixa, e não do PC: com 16 cópias ficou mais lento.
+O progresso abre numa janela própria: fase, pasta atual, emails e MB, velocidade, tempo restante, erros. **Parar** interrompe depois do email atual, e o que já foi salvo e verificado continua valendo. No fim, a mesma janela oferece **Abrir índice**, **Abrir pasta do backup** e **Abrir log (CSV)**.
 
-**Domínios internos:** define o que conta como "Interno" na categorização. Vem preenchido com o domínio da sua conta; separe outros domínios por vírgula.
+Em **Opções…**:
+
+- **Cópias em paralelo:** o padrão é 8. Um backup roda a cerca de 5 MB/s (uns 20 GB por hora). Esse limite é do Exchange Online, por caixa, e não do PC: com 16 cópias ficou mais lento.
+- **Domínios internos:** define o que conta como "Interno" na categorização. Vem preenchido com o domínio da sua conta; separe outros domínios por vírgula.
 
 ## O backup
 
@@ -133,9 +134,9 @@ Com a versão errada, o MailSize abre e mostra os totais da cópia local, mas **
 
 ## Restaurar emails do backup
 
-O botão **Restaurar…** devolve à caixa de correio emails que o MailSize apagou depois do backup. Não precisa analisar o Outlook antes.
+A aba **Restaurar emails** devolve à caixa de correio emails que o MailSize apagou depois do backup. Não precisa analisar o Outlook antes.
 
-1. Clique em **Restaurar…** e escolha a pasta do backup: a da caixa (a que tem `index.html` e as pastas dos anos) ou a pasta acima dela.
+1. Clique em **Escolher a pasta do backup…** e escolha a pasta do backup: a da caixa (a que tem `index.html` e as pastas dos anos) ou a pasta acima dela.
 2. A janela lista, por caixa, as pastas com emails apagados que ainda não voltaram. Clique nas pastas que devem voltar (clicar na caixa marca todas).
 3. Confirme. Cada email volta para **a pasta de onde saiu**, que é recriada se não existir mais. Para revisar antes, marque **Colocar tudo numa pasta separada** e eles vão para `Restaurados pelo MailSize`, com as mesmas subpastas.
 
@@ -159,7 +160,7 @@ Resumo. Os detalhes estão em [PRIVACY.md](PRIVACY.md) e [SECURITY.md](SECURITY.
   - a pasta de backup que você escolher;
   - `%APPDATA%\MailSize\settings.json`, com a pasta de destino, os domínios internos e o número de cópias.
 - **O índice e as visualizações** são arquivos locais. A visualização de cada email bloqueia scripts e conteúdo remoto (Content-Security-Policy + iframe em sandbox): abrir um email antigo não executa código nem carrega pixels de rastreamento.
-- **Cuidado com onde salva:** se a pasta de backup estiver no OneDrive/SharePoint, os emails vão para a nuvem pelo OneDrive, não pelo MailSize. Use um disco local ou externo se a ideia é liberar espaço da nuvem.
+- **OneDrive/SharePoint:** o destino padrão é o OneDrive da organização, para que o IATec consiga resgatar o backup. Quem envia os arquivos para a nuvem é o cliente do OneDrive, não o MailSize, que continua sem código de rede. Espere a sincronização terminar antes de desligar o PC.
 - **Build verificável:**
   - Cada versão é compilada pelo GitHub Actions a partir deste código, com dependências em versões fixas (`requirements-build.txt`).
   - A Release traz o SHA-256 de cada zip.
