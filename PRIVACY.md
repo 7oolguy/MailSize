@@ -7,7 +7,7 @@
 | Dado | Origem | Destino | Sai do PC? |
 |---|---|---|---|
 | Emails, pastas, tamanhos e datas | Seu servidor Exchange, **pelo Outlook** (MAPI) | Memória do MailSize, só enquanto ele está aberto | Não |
-| Backup (`.msg`, `.html`, índice, CSV) | Gerado pelo MailSize | A pasta que **você** escolhe | Só se você escolher uma pasta sincronizada (OneDrive, SharePoint, rede) |
+| Backup (`.msg`, `.html`, índice, CSV) | Gerado pelo MailSize | A pasta que **você** escolhe; o padrão é o OneDrive da organização | Pelo cliente do OneDrive, quando a pasta é sincronizada (o padrão). O MailSize não envia nada |
 | Configurações (pasta de destino, domínios internos, nº de cópias) | Você | `%APPDATA%\MailSize\settings.json` | Não |
 | Telemetria, estatísticas de uso, relatórios de erro | Não existem | Nenhum | Não |
 
@@ -33,8 +33,9 @@ A exclusão usa o mesmo mecanismo do Shift+Delete do Outlook: o email vai para o
 
 O backup contém **o conteúdo completo dos emails e anexos**. Trate a pasta de backup como trataria a própria caixa de correio:
 
-- Prefira um disco local ou externo.
-- Uma pasta sincronizada (OneDrive, SharePoint, Google Drive, rede) envia os emails para esse serviço. Isso é feito por esse serviço, não pelo MailSize.
+- O padrão é o OneDrive da organização: o backup fica na nuvem do próprio tenant, onde o IATec (administrador do OneDrive/SharePoint) consegue resgatá-lo.
+- Uma pasta sincronizada (OneDrive, SharePoint, rede) envia os emails para esse serviço. Isso é feito por esse serviço, não pelo MailSize.
+- Evite serviços fora da organização (Google Drive, OneDrive pessoal): os emails sairiam do tenant.
 - Se o backup sair do seu controle, use BitLocker ou outro mecanismo de criptografia de disco.
 
 ## Como verificar

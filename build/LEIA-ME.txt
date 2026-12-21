@@ -15,6 +15,7 @@ MailSize — tamanho, backup e limpeza de emails do Outlook clássico
    confirmar e digitar APAGAR. E com "backup", só depois do .msg salvo e verificado.
 
 Privacidade: o MailSize não tem código de rede nem telemetria. Só o Outlook conversa
-com o seu servidor Exchange. O backup fica só na pasta que você escolher.
+com o seu servidor Exchange. O backup fica na pasta que você escolher; o padrão é o
+OneDrive da organização, onde o IATec consegue resgatá-lo.
 
 Código, documentação e versões: https://github.com/7oolguy/MailSize
