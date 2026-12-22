@@ -26,7 +26,7 @@ from typing import Callable
 
 from mailsize import index, view
 from mailsize.categories import EmailInfo, classify
-from mailsize.scanner import FolderKey, local_date, mapi_session, open_store
+from mailsize.scanner import CHUNK, PR_LONGTERM_ENTRYID_FROM_TABLE, FolderKey, local_date, mapi_session, open_store
 
 DELETE_HARD_DELETE = 0x10   # DeleteMessages: skip Deleted Items, straight to Recoverable Items
 DELETE_CHUNK = 500          # entry IDs per DeleteMessages call
@@ -39,6 +39,8 @@ NETWORK_ERRORS = {0x80040115, 0x8004011D, 0x80040200, 0x80040401, 0x80010108, 0x
 # Seconds to wait before each new try after the connection drops (~19 min in all, then give up).
 # Long runs on big mailboxes hit Exchange's throttling or a network blip; both pass if we wait.
 RETRY_DELAYS = (15, 30, 60, 120, 300, 300, 300)
+# Log reason when DeleteMessages "succeeds" but the server still has the email (seen on real mailboxes).
+NOT_DELETED = "não apagado: continua na caixa depois de apagar (o Exchange recusou; sem permissão para apagar?)"
 OFFLINE_STOP = (f"sem conexão com o Exchange por {round(sum(RETRY_DELAYS) / 60)} min; "
                 "rode de novo na mesma pasta para continuar de onde parou")
 # Emails copied at once, each worker with its own MAPI session. Copying is mostly waiting on the
@@ -388,6 +390,51 @@ def _one(seid, eid, size, check, dest, year, folder_path, owner, internal, root,
     return "saved", backup_one(_local.stores[seid], eid, size, check, dest, year, folder_path, owner, internal, tmp_dir)
 
 
+# ---------------------------------------------------------------------- delete
+
+def _hard_delete(folder, ids: list[bytes], cancel: threading.Event | None = None, before_chunk=None):
+    """DeleteMessages in chunks. before_chunk(chunk) runs before each call, so a caller knows what was tried."""
+    for i in range(0, len(ids), DELETE_CHUNK):
+        if cancel is not None and cancel.is_set():
+            return
+        chunk = ids[i:i + DELETE_CHUNK]
+        if before_chunk:
+            before_chunk(chunk)
+        folder.DeleteMessages(chunk, 0, None, DELETE_HARD_DELETE)
+
+
+def _still_in(folder, wanted: set[bytes]) -> dict[bytes, bytes]:
+    """Which of `wanted` the folder holds right now, read fresh from the server: {scan ID: table entry ID}.
+
+    Scan IDs are the table's long-term ID when the store has one, else PR_ENTRYID (as scanner.reader does).
+    """
+    from win32com.mapi import mapitags as T
+
+    table = folder.GetContentsTable(0)
+    table.SetColumns((T.PR_ENTRYID, PR_LONGTERM_ENTRYID_FROM_TABLE), 0)
+    left = {}
+    while rows := table.QueryRows(CHUNK, 0):
+        for (_, eid), (tag, lt) in rows:
+            key = eid if T.PROP_TYPE(tag) == T.PT_ERROR else lt
+            if key in wanted:
+                left[key] = eid
+    return left
+
+
+def confirm_deleted(folder, ids: list[bytes]) -> set[bytes]:
+    """After _hard_delete: the ids the server still shows, after one more try with the table's own IDs.
+
+    DeleteMessages reports a partial delete as a warning (MAPI_W_PARTIAL_COMPLETION), which pywin32
+    returns as success, so reading the folder again is the only proof. The retry uses the entry ID the
+    folder table gives now: the scan's long-term IDs open an item but may not delete it.
+    """
+    left = _still_in(folder, set(ids))
+    if left:
+        _hard_delete(folder, list(left.values()))
+        left = _still_in(folder, set(left))
+    return set(left)
+
+
 # ---------------------------------------------------------------------- run
 
 def run(job: Job, dest: str, delete_after: bool, progress: Callable[[Stats], None],
@@ -541,41 +588,51 @@ def run(job: Job, dest: str, delete_after: bool, progress: Callable[[Stats], Non
                         break
 
                 # Delete only what this folder verified, even when stopping: those emails are safely on disk.
-                deleted = 0  # verified[:deleted] are gone
+                # "Deleted" means the server no longer shows it (confirm_deleted), not that the call returned.
+                gone: set[bytes] = set()
+                reason = ""
                 if delete_after and verified:
                     st.phase = "Apagando emails já salvos"
                     progress(st)
+                    ids = [e for e, _ in verified]
                     attempt = 0
-                    while deleted < len(verified):
-                        try:   # a retry resumes after the chunks already deleted
+                    while True:
+                        try:   # a retry deletes everything again: already-gone IDs are only a warning
                             folder = store_for(seid).OpenEntry(feid, None, mapi.MAPI_MODIFY | mapi.MAPI_DEFERRED_ERRORS)
-                            for i in range(deleted, len(verified), DELETE_CHUNK):
-                                chunk = [e for e, _ in verified[i:i + DELETE_CHUNK]]
-                                folder.DeleteMessages(chunk, 0, None, DELETE_HARD_DELETE)
-                                deleted += len(chunk)
-                                st.deleted += len(chunk)
+                            _hard_delete(folder, ids)
+                            gone, reason = set(ids) - confirm_deleted(folder, ids), NOT_DELETED
+                            break
                         except Exception as e:
                             if is_network_error(e) and _wait_for_server(st, progress, cancel, attempt, e):
                                 attempt += 1
                                 conn.clear()
                                 continue
-                            st.errors += 1
-                            st.last_error = f"{folder_path}: falha ao apagar: {e}"
-                            errors.append(["erro", "não", year, "", folder_path, "", "", "", f"falha ao apagar: {e}"])
+                            reason = f"não apagado: falha ao apagar: {e}"
+                            try:   # part may have gone before the failure: ask the server what is left
+                                folder = store_for(seid).OpenEntry(feid, None, mapi.MAPI_DEFERRED_ERRORS)
+                                gone = set(ids) - set(_still_in(folder, set(ids)))
+                            except Exception:
+                                pass   # unknown: report none as deleted (the safe side to be wrong on)
                             break
+                    st.deleted += len(gone)
+                    if kept := len(ids) - len(gone):
+                        st.errors += kept
+                        st.last_error = f"{folder_path}: {kept} email(s) salvos e {reason}"
                     progress(st)
 
                 # Catalog + log after the delete step, so both say what was really deleted.
-                for n, (_, rec) in enumerate(verified):
+                for eid, rec in verified:
                     status = rec.pop("_status")
-                    if n < deleted:
+                    deleted = eid in gone
+                    if deleted:
                         rec["deleted"] = True
-                    if status in ("saved", "upgraded") or n < deleted:
+                    if status in ("saved", "upgraded") or deleted:
                         idx.add(rec)
                     status = "already" if status == "upgraded" else status
-                    log.writerow([STATUS_LABEL[status], "sim" if n < deleted else "não", year,
+                    log.writerow([STATUS_LABEL[status], "sim" if deleted else "não", year,
                                   CATEGORY_LABEL.get(rec["category"], rec["category"]), folder_path,
-                                  rec["file"], rec["subject"], rec["size"], ""])
+                                  rec["file"], rec["subject"], rec["size"],
+                                  "" if deleted or not delete_after else reason])
                 log.writerows(errors)
                 idx.flush()
                 f.flush()
@@ -597,7 +654,10 @@ def run(job: Job, dest: str, delete_after: bool, progress: Callable[[Stats], Non
 
 
 def _purge(store, feid, year, folder_path, messages, st: Stats, log, cancel, progress):
-    """Hard-delete a whole folder selection without backup, in chunks, checking Stop between chunks."""
+    """Hard-delete a whole folder selection without backup, checking Stop between chunks.
+
+    Like the backup path, an email counts as deleted only when the server no longer shows it.
+    """
     from win32com.mapi import mapi
 
     try:
@@ -607,25 +667,38 @@ def _purge(store, feid, year, folder_path, messages, st: Stats, log, cancel, pro
         st.last_error = f"{folder_path}: {e}"
         log.writerow(["erro", "não", year, "", folder_path, "", "", "", f"falha ao abrir a pasta: {e}"])
         return
-    for i in range(0, len(messages), DELETE_CHUNK):
-        if cancel.is_set():
-            st.stopped = "cancelado pelo usuário"
-            return
-        chunk = messages[i:i + DELETE_CHUNK]
-        ok = True
-        try:
-            folder.DeleteMessages([e for e, _ in chunk], 0, None, DELETE_HARD_DELETE)
-            st.purged += len(chunk)
-        except Exception as e:
-            ok = False
-            st.errors += 1
-            st.last_error = f"{folder_path}: falha ao apagar: {e}"
-        for _, size in chunk:
-            log.writerow(["apagado sem backup" if ok else "erro", "sim" if ok else "não", year, "", folder_path,
-                          "", "", size, "" if ok else st.last_error])
+    sizes = dict(messages)
+    tried: list[bytes] = []
+
+    def before_chunk(chunk):
+        tried.extend(chunk)
         st.done += len(chunk)
-        st.bytes_done += sum(s for _, s in chunk)
+        st.bytes_done += sum(sizes[e] for e in chunk)
         progress(st)
+
+    reason = NOT_DELETED
+    try:
+        _hard_delete(folder, [e for e, _ in messages], cancel, before_chunk)
+        left = confirm_deleted(folder, tried)
+    except Exception as e:
+        reason = f"não apagado: falha ao apagar: {e}"
+        try:   # part may have gone before the failure: ask the server what is left
+            left = set(_still_in(folder, set(tried)))
+        except Exception:
+            left = set(tried)
+    if cancel.is_set():
+        st.stopped = "cancelado pelo usuário"
+    for eid in tried:
+        ok = eid not in left
+        if ok:
+            st.purged += 1
+        else:
+            st.errors += 1
+        log.writerow(["apagado sem backup" if ok else "erro", "sim" if ok else "não", year, "", folder_path,
+                      "", "", sizes[eid], "" if ok else reason])
+    if left:
+        st.last_error = f"{folder_path}: {len(left)} email(s) {reason}"
+    progress(st)
 
 
 def build_job(targets: dict[int, dict[FolderKey, list[tuple[bytes, int]]]],
