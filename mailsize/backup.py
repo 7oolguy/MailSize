@@ -32,6 +32,15 @@ DELETE_HARD_DELETE = 0x10   # DeleteMessages: skip Deleted Items, straight to Re
 DELETE_CHUNK = 500          # entry IDs per DeleteMessages call
 MAX_CONSECUTIVE_ERRORS = 25 # destination gone / disk full: stop instead of failing every email
 MAX_PATH = 250              # classic Win32 limit (260) minus headroom for " (n)" and ".part"
+# HRESULTs that mean "lost the server", not "this email is bad": MAPI_E_NETWORK_ERROR, MAPI_E_FAILONEPROVIDER,
+# MAPI_E_END_OF_SESSION, MAPI_E_TIMEOUT, RPC_E_DISCONNECTED, RPC_S_SERVER_UNAVAILABLE, RPC_S_CALL_FAILED.
+# E_FAIL is left out: it also comes from single broken items, and those must count as errors.
+NETWORK_ERRORS = {0x80040115, 0x8004011D, 0x80040200, 0x80040401, 0x80010108, 0x800706BA, 0x800706BE}
+# Seconds to wait before each new try after the connection drops (~19 min in all, then give up).
+# Long runs on big mailboxes hit Exchange's throttling or a network blip; both pass if we wait.
+RETRY_DELAYS = (15, 30, 60, 120, 300, 300, 300)
+OFFLINE_STOP = (f"sem conexão com o Exchange por {round(sum(RETRY_DELAYS) / 60)} min; "
+                "rode de novo na mesma pasta para continuar de onde parou")
 # Emails copied at once, each worker with its own MAPI session. Copying is mostly waiting on the
 # server, so a few in flight multiply throughput; more would mostly hit Exchange's per-user limits.
 WORKERS = 8                 # default (measured: 4 -> 3.1 MB/s, 8 -> 5.5 MB/s, 16 -> 5.2 MB/s); the window lets people change it (settings.json "workers")
@@ -326,15 +335,44 @@ def _still_there(root: str, rec: dict | None) -> bool:
 # ---------------------------------------------------------------------- workers
 
 _local = threading.local()
+_generation = [0]   # bumped after a lost connection: each worker logs on again before its next email
+
+
+def is_network_error(e: BaseException) -> bool:
+    """True when a MAPI/COM error means the connection to Exchange dropped, not that this email is bad."""
+    args = getattr(e, "args", ())
+    codes = list(args[:1])
+    if len(args) > 2 and isinstance(args[2], tuple) and len(args[2]) > 5:
+        codes.append(args[2][5])   # the scode inside a COM excepinfo
+    return any(isinstance(c, int) and (c & 0xFFFFFFFF) in NETWORK_ERRORS for c in codes)
+
+
+def _wait_for_server(st: Stats, progress, cancel: threading.Event, attempt: int, error) -> bool:
+    """Count down before try number `attempt` + 1, on screen so it never looks frozen.
+
+    False means give up: out of tries, Stop pressed, or the run is already stopping.
+    True means retry: workers and the caller must open fresh sessions (the old ones may be dead).
+    """
+    if attempt >= len(RETRY_DELAYS) or st.stopped or cancel.is_set():
+        return False
+    phase = st.phase
+    st.last_error = f"{st.folder}: sem conexão com o Exchange: {error}"
+    for left in range(RETRY_DELAYS[attempt], 0, -1):
+        st.phase = f"Sem conexão com o Exchange: tentando de novo em {left} s ({attempt + 1} de {len(RETRY_DELAYS)})"
+        progress(st)
+        if cancel.wait(1):
+            st.phase = phase
+            return False
+    st.phase = phase
+    _generation[0] += 1
+    return True
 
 
 def _worker_init():
-    """Each pool thread gets its own COM apartment, MAPI session and opened stores (MAPI objects aren't shared)."""
+    """Each pool thread gets its own COM apartment; its MAPI session is opened on first use (see _one)."""
     import pythoncom
 
     pythoncom.CoInitialize()
-    _local.session = mapi_session()
-    _local.stores = {}
 
 
 def _one(seid, eid, size, check, dest, year, folder_path, owner, internal, root, rec, tmp_dir) -> tuple[str, dict]:
@@ -342,6 +380,9 @@ def _one(seid, eid, size, check, dest, year, folder_path, owner, internal, root,
     if _still_there(root, rec):
         rec = dict(rec)
         return ("upgraded" if _ensure_view(root, rec) else "already"), rec
+    # Own session and stores per thread (MAPI objects aren't shared); a new one after each reconnect.
+    if getattr(_local, "gen", None) != _generation[0]:
+        _local.session, _local.stores, _local.gen = mapi_session(), {}, _generation[0]
     if seid not in _local.stores:
         _local.stores[seid] = open_store(_local.session, seid)[0]
     return "saved", backup_one(_local.stores[seid], eid, size, check, dest, year, folder_path, owner, internal, tmp_dir)
@@ -376,8 +417,15 @@ def run(job: Job, dest: str, delete_after: bool, progress: Callable[[Stats], Non
     workers = max(1, min(int(workers), 16))
     pool = ThreadPoolExecutor(workers, initializer=_worker_init) if any(j[3] == BACKUP for j in job) else None
     try:
-        session = mapi_session()
-        stores: dict[bytes, object] = {}
+        conn: dict = {}   # this thread's MAPI session and stores; emptied after a lost connection
+
+        def store_for(seid):
+            if "session" not in conn:
+                conn["session"] = mapi_session()
+            if seid not in conn:
+                conn[seid] = open_store(conn["session"], seid)[0]
+            return conn[seid]
+
         consecutive = 0
         catalogs: dict[str, dict] = {}            # mailbox root -> id -> record
         writers: dict[str, index.Writer] = {}
@@ -391,11 +439,24 @@ def run(job: Job, dest: str, delete_after: bool, progress: Callable[[Stats], Non
                 st.phase = "Fazendo backup" if action == BACKUP else "Apagando sem backup"
                 st.folder = folder_path
                 progress(st)
-                try:
-                    if seid not in stores:
-                        stores[seid] = open_store(session, seid)[0]
-                    store = stores[seid]
-                except Exception as e:
+                store, attempt = None, 0
+                while store is None:
+                    try:
+                        store = store_for(seid)
+                    except Exception as e:
+                        err = e
+                        if not (is_network_error(e) and _wait_for_server(st, progress, cancel, attempt, e)):
+                            break
+                        attempt += 1
+                        conn.clear()
+                if store is None:
+                    e = err
+                    if cancel.is_set():
+                        st.stopped = "cancelado pelo usuário"
+                        break
+                    if is_network_error(e):    # waited it out and still offline: every next folder would fail too
+                        st.stopped, st.last_error = OFFLINE_STOP, f"{folder_path}: {e}"
+                        break
                     for _, size in messages:
                         log.writerow(["erro", "não", year, "", folder_path, "", "", size, f"falha ao abrir a caixa: {e}"])
                         st.errors += 1
@@ -425,50 +486,83 @@ def run(job: Job, dest: str, delete_after: bool, progress: Callable[[Stats], Non
                         st.stopped = "cancelado pelo usuário"
                     if st.stopped:
                         break
-                    batch = [(eid, size, pool.submit(_one, seid, eid, size, checks.get(eid), dest, year, folder_path,
-                                                     owner, internal_domains, root, catalog.get(index.email_id(eid)),
-                                                     tmp_dir))
-                             for eid, size in messages[i:i + window]]
-                    # Collect every result of the batch, even after a stop: finished copies are real backups.
-                    for eid, size, fut in batch:
-                        try:
-                            status, rec = fut.result()
-                            rec["_status"] = status
-                            for k, v in rec.pop("_t", {}).items():
-                                st.timing[k] += v
-                            if status == "saved":
-                                st.saved += 1
-                            else:
-                                st.already += 1
-                            verified.append((eid, rec))
-                            consecutive = 0
-                        except Exception as e:
-                            st.errors += 1
-                            consecutive += 1
-                            st.last_error = f"{folder_path}: {e}"
-                            errors.append(["erro", "não", year, "", folder_path, "", "", size, str(e)])
-                            if consecutive >= MAX_CONSECUTIVE_ERRORS:
-                                st.stopped = f"{consecutive} erros seguidos, parado por segurança (veja o último erro)"
-                        st.done += 1
-                        st.bytes_done += size
-                        progress(st)
+                    pending, attempt = messages[i:i + window], 0
+                    while pending:
+                        batch = [(eid, size, pool.submit(_one, seid, eid, size, checks.get(eid), dest, year, folder_path,
+                                                         owner, internal_domains, root,
+                                                         catalog.get(index.email_id(eid)), tmp_dir))
+                                 for eid, size in pending]
+                        retry, lost = [], None
+                        # Collect every result of the batch, even after a stop: finished copies are real backups.
+                        for eid, size, fut in batch:
+                            try:
+                                status, rec = fut.result()
+                                rec["_status"] = status
+                                for k, v in rec.pop("_t", {}).items():
+                                    st.timing[k] += v
+                                if status == "saved":
+                                    st.saved += 1
+                                else:
+                                    st.already += 1
+                                verified.append((eid, rec))
+                                consecutive = 0
+                            except Exception as e:
+                                if is_network_error(e):   # not this email's fault: try it again after reconnecting
+                                    retry.append((eid, size))
+                                    lost = e
+                                    continue
+                                st.errors += 1
+                                consecutive += 1
+                                st.last_error = f"{folder_path}: {e}"
+                                errors.append(["erro", "não", year, "", folder_path, "", "", size, str(e)])
+                                if consecutive >= MAX_CONSECUTIVE_ERRORS:
+                                    st.stopped = f"{consecutive} erros seguidos, parado por segurança (veja o último erro)"
+                            st.done += 1
+                            st.bytes_done += size
+                            progress(st)
+                        pending = retry
+                        if not pending:
+                            break
+                        # Tries are per window, so a long run that keeps moving never runs out of them.
+                        if _wait_for_server(st, progress, cancel, attempt, lost):
+                            attempt += 1
+                            continue
+                        if cancel.is_set():
+                            st.stopped = "cancelado pelo usuário"
+                        else:   # gave up: these were neither saved nor deleted
+                            st.stopped = st.stopped or OFFLINE_STOP
+                            for eid, size in pending:
+                                st.errors += 1
+                                st.done += 1
+                                st.bytes_done += size
+                                errors.append(["erro", "não", year, "", folder_path, "", "", size,
+                                               f"sem conexão com o Exchange: {lost}"])
+                            progress(st)
+                        break
 
                 # Delete only what this folder verified, even when stopping: those emails are safely on disk.
                 deleted = 0  # verified[:deleted] are gone
                 if delete_after and verified:
                     st.phase = "Apagando emails já salvos"
                     progress(st)
-                    try:
-                        folder = store.OpenEntry(feid, None, mapi.MAPI_MODIFY | mapi.MAPI_DEFERRED_ERRORS)
-                        for i in range(0, len(verified), DELETE_CHUNK):
-                            chunk = [e for e, _ in verified[i:i + DELETE_CHUNK]]
-                            folder.DeleteMessages(chunk, 0, None, DELETE_HARD_DELETE)
-                            deleted += len(chunk)
-                            st.deleted += len(chunk)
-                    except Exception as e:
-                        st.errors += 1
-                        st.last_error = f"{folder_path}: falha ao apagar: {e}"
-                        errors.append(["erro", "não", year, "", folder_path, "", "", "", f"falha ao apagar: {e}"])
+                    attempt = 0
+                    while deleted < len(verified):
+                        try:   # a retry resumes after the chunks already deleted
+                            folder = store_for(seid).OpenEntry(feid, None, mapi.MAPI_MODIFY | mapi.MAPI_DEFERRED_ERRORS)
+                            for i in range(deleted, len(verified), DELETE_CHUNK):
+                                chunk = [e for e, _ in verified[i:i + DELETE_CHUNK]]
+                                folder.DeleteMessages(chunk, 0, None, DELETE_HARD_DELETE)
+                                deleted += len(chunk)
+                                st.deleted += len(chunk)
+                        except Exception as e:
+                            if is_network_error(e) and _wait_for_server(st, progress, cancel, attempt, e):
+                                attempt += 1
+                                conn.clear()
+                                continue
+                            st.errors += 1
+                            st.last_error = f"{folder_path}: falha ao apagar: {e}"
+                            errors.append(["erro", "não", year, "", folder_path, "", "", "", f"falha ao apagar: {e}"])
+                            break
                     progress(st)
 
                 # Catalog + log after the delete step, so both say what was really deleted.
