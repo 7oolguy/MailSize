@@ -85,6 +85,8 @@ A aba **Liberar espaço** é um caminho de cima para baixo, em 4 passos. O botã
 
 O progresso abre numa janela própria: fase, pasta atual, emails e MB, velocidade, tempo restante, erros. **Parar** interrompe depois do email atual, e o que já foi salvo e verificado continua valendo. No fim, a mesma janela oferece **Abrir índice**, **Abrir pasta do backup** e **Abrir log (CSV)**.
 
+Se a conexão com o Exchange cair no meio (rede, VPN ou o limite do Exchange Online em caixas grandes), o MailSize **não conta isso como erro**: a janela mostra "Sem conexão com o Exchange: tentando de novo em N s", ele reconecta e refaz os emails que falharam, inclusive a exclusão. Ele tenta por cerca de 19 minutos. Se a conexão não voltar, para e avisa; rode de novo na mesma pasta e ele continua de onde parou.
+
 Em **Opções…**:
 
 - **Cópias em paralelo:** o padrão é 8. Um backup roda a cerca de 5 MB/s (uns 20 GB por hora). Esse limite é do Exchange Online, por caixa, e não do PC: com 16 cópias ficou mais lento.
