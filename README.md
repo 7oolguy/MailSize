@@ -78,7 +78,7 @@ A aba **Liberar espaço** é um caminho de cima para baixo, em 4 passos. O botã
    - Uma pasta sincronizada de uma biblioteca do SharePoint também conta.
    - Fora do OneDrive/SharePoint (disco local, pendrive), a janela avisa em laranja, e "Fazer backup e apagar" pede uma confirmação a mais: se o disco se perder, os emails apagados se perdem.
 4. **O que fazer com os emails marcados:**
-   - **Fazer backup e apagar da caixa** (padrão): libera espaço. Cada email só é apagado depois que o `.msg` dele foi gravado e conferido. A confirmação mostra quantos emails e quanto espaço, separado por caixa, e pede que você digite `APAGAR`.
+   - **Fazer backup e apagar da caixa** (padrão): libera espaço. Cada email só é apagado depois que o `.msg` dele foi gravado e conferido. Depois de apagar, o MailSize lê a pasta de novo no servidor: só conta como apagado o que sumiu de lá. O que o Exchange recusar (por exemplo, sem permissão numa caixa compartilhada) fica no log como **não apagado**, com o motivo. A confirmação mostra quantos emails e quanto espaço, separado por caixa, e pede que você digite `APAGAR`.
    - **Só fazer backup**: nada sai da caixa e nenhum espaço é liberado. Pastas ✖ ficam como estão.
 
    O botão diz exatamente o que vai acontecer, por exemplo "Fazer backup e apagar 1.890 emails (476,85 MB)".
